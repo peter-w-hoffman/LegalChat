@@ -1,0 +1,16 @@
+# Core app
+streamlit>=1.37
+openai>=1.99
+python-dotenv>=1.0
+pandas>=2.0
+numpy>=1.26
+
+# Document handling
+python-docx>=1.1
+
+# Local Legal-BERT retrieval pipeline (Phase 1 backend)
+torch>=2.2
+transformers>=4.40
+scikit-learn>=1.4
+scipy>=1.11
+chardet>=5.2

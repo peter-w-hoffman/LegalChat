@@ -1,9 +1,18 @@
-from pathlib import Path
-import os, json
-from getpass import getpass
+"""List the OpenAI vector stores available to the configured account.
+
+Usage:
+    export OPENAI_API_KEY=sk-...   # or put it in a .env file (see .env.example)
+    python test.py
+"""
+import os
+from dotenv import load_dotenv
 from openai import OpenAI
 
-os.environ["OPENAI_API_KEY"] = getpass("OpenAI API key: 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")
+load_dotenv()
+
+if not os.environ.get("OPENAI_API_KEY"):
+    raise SystemExit("OPENAI_API_KEY is not set. Copy .env.example to .env and add your key.")
+
 client = OpenAI()
 
 stores = client.vector_stores.list()
