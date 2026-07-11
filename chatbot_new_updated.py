@@ -1,13 +1,20 @@
-from pathlib import Path
 import os, json
 import streamlit as st
-# from getpass import getpass
+from dotenv import load_dotenv
 from openai import OpenAI
-import pandas as pd
 
-# os.environ["OPENAI_API_KEY"] = getpass("OpenAI API key: ")
+# Config is read from the environment (see .env.example). Never hardcode secrets.
+load_dotenv()
 
-client = OpenAI() 
+if not os.environ.get("OPENAI_API_KEY"):
+    st.error("OPENAI_API_KEY is not set. Copy .env.example to .env and add your key.")
+    st.stop()
+
+VECTOR_STORE_ID = os.environ.get("VECTOR_STORE_ID", "")
+REVIEW_MODEL = os.environ.get("REVIEW_MODEL", "o4-mini")
+EVAL_MODEL = os.environ.get("EVAL_MODEL", "o4-mini")
+
+client = OpenAI()
 
 SYSTEM_PROMPT = """You are a very experienced contract-review paralegal for commercial agreements.
 Your task:
@@ -33,7 +40,7 @@ def review_contract(file, vector_store_id: str, questions: str = ""):
     print("We have successfully uploaded the file. Legal Contract Reviewer starts working!")
 
     resp = client.responses.create(
-        model="o4-mini",
+        model=REVIEW_MODEL,
         # reasoning = {"effort": "high"},
         service_tier = "priority",
         truncation = "disabled",
@@ -69,17 +76,11 @@ def review_contract(file, vector_store_id: str, questions: str = ""):
     
     )
 
-    try:
-        print(resp.output_text)  # human-readable
-    except Exception:
-        pass
-
-    # If using JSON schema, parse the structured object:
-    try:
-        data = resp.output[0].content[0].parsed  # ContractReview object
-        return data
-    except Exception:
-        return {"raw": getattr(resp, "output_text", str(resp))}
+    # Return the human-readable analysis text. (When a JSON schema is added in a
+    # later phase, parse resp.output here instead.)
+    text = getattr(resp, "output_text", None) or str(resp)
+    print(text)
+    return text
 
 
 # def split_paragraphs_merge_short(text, min_length=200):
@@ -116,9 +117,9 @@ eval_schema = {
 }
     
 
-def evaluate(eval_schema, inpt:str, *, system_context: str = "You are a contract law attorney, with high attention to detail for errors in contracts. It is important that you spot all errors, especially errors in legal contract reasoning.", model:str = "o4-mini"):
+def evaluate(eval_schema, inpt:str, *, system_context: str = "You are a contract law attorney, with high attention to detail for errors in contracts. It is important that you spot all errors, especially errors in legal contract reasoning.", model:str = None):
     gpt_response = client.chat.completions.create(
-        model=model,
+        model=model or EVAL_MODEL,
         service_tier = "priority",
         messages=[
             {"role": "system", "content": system_context},
@@ -132,53 +133,47 @@ def evaluate(eval_schema, inpt:str, *, system_context: str = "You are a contract
     return gpt_response.choices[0].message.content
 
 
-# Your function that processes the document and returns a response
-def process_document(contract_file, VECTOR_STORE_ID):
-    result = review_contract(
+# Your function that processes the document and returns the analysis text
+def process_document(contract_file, vector_store_id):
+    return review_contract(
         file = contract_file,
-        vector_store_id = VECTOR_STORE_ID,
-        questions= "",
+        vector_store_id = vector_store_id,
+        questions = "",
     )
-    return result
 
 # Streamlit app
 st.title("☂️ LegalChat")
 st.subheader("A legal associate for everyone.")
 
+if not VECTOR_STORE_ID:
+    st.warning("VECTOR_STORE_ID is not set. Add it to your .env to enable precedent search.")
+
 uploaded_file = st.file_uploader("Upload a document", type=["txt", "pdf", "docx"])
 
-if uploaded_file is not None:
-    st.write("File uploaded successfully! Analyzing...")
-    response = process_document(contract_file = uploaded_file, VECTOR_STORE_ID = "vs_68a3b46135cc8191b2c7d3dfedffe471")
-    st.subheader("Response:")
-    st.write(response)
+if uploaded_file is not None and VECTOR_STORE_ID:
+    with st.spinner("File uploaded. Analyzing contract..."):
+        analysis = process_document(contract_file=uploaded_file, vector_store_id=VECTOR_STORE_ID)
 
-    st.write("Analysis successfully finished! Evaluating now...")
+    st.subheader("Analysis")
+    st.write(analysis)
 
-    output_path = "contract_review_temp.txt"
-    with open(output_path, 'w') as f:
-        print(response, file=f)
-    
-    with open(output_path, "r", encoding='ISO-8859-1') as f:
-        text_str = f.read()
+    with st.spinner("Analysis finished. Evaluating quality..."):
+        evaluator_output = evaluate(
+            eval_schema=eval_schema,
+            inpt=(
+                "The input may contain multiple critiques (each consisting of five "
+                "elements). Produce one overall evaluation and a score from 1-10. "
+                f"The input is:\n\n{analysis}"
+            ),
+        )
 
-    # output_list = split_paragraphs_merge_short(text_str)
-    # evaluation_df = pd.DataFrame(columns = ["evaluation", "numeric_score"])
-    inp = response['raw']
-    if type(response['raw'])!=str:
-        print("response['raw'] not a str")
-
-   
-    evaluator_output = evaluate(eval_schema=eval_schema, inpt=f"The input, which may contain multiple critiques (each consisting of five elements, is as follows. For each critique, make sure to produce an evaluation and a score from 1-10. The input is: \n \n {inp}")
-    eval_keys = json.loads(evaluator_output).keys()
-    print(eval_keys)
-    st.subheader("Evaluation Result:")
-    for k in eval_keys:
-        st.write(json.loads(evaluator_output)[k])
-
-    # evl = json.loads(evaluator_output)["evaluation"]
-    # scr = json.loads(evaluator_output)["numeric_score"]
-    # evaluation_df.loc[len(evaluation_df)] = [evl, scr]
+    st.subheader("Evaluation")
+    try:
+        result = json.loads(evaluator_output)
+        st.metric("Score (1-10)", result.get("numeric_score", "n/a"))
+        st.write(result.get("evaluation", ""))
+    except (json.JSONDecodeError, TypeError):
+        st.write(evaluator_output)
 
 
 
